@@ -1,0 +1,7 @@
+FROM kingoftime/base-fedora-43
+
+RUN dnf install -y \
+    python3.13 \
+    python3-virtualenv \
+    uv \
+    && dnf clean all
