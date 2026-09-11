@@ -1,0 +1,70 @@
+FROM kingoftime/base-fedora-43
+
+# Talend Open Studio 6.1.1 (Eclipse RCP/SWT) precisa de Java 8, que o Fedora
+# 43 não empacota mais, e das libs gráficas GTK2/GTK3 + X11 usadas pelo SWT.
+RUN dnf install -y \
+        gtk2 gtk3 \
+        webkit2gtk4.1 \
+        mesa-libGL \
+        libXtst libXrender \
+        freetype fontconfig \
+        nss atk at-spi2-atk \
+        cups-libs \
+        libXcomposite libXdamage libXrandr \
+        pango cairo alsa-lib && \
+    dnf clean all && rm -rf /var/cache/dnf
+
+# Java 8 via Eclipse Temurin, já que não está mais nos repos do Fedora.
+ENV JAVA_HOME=/opt/java/openjdk8
+ENV PATH=${PATH}:${JAVA_HOME}/bin
+
+RUN mkdir -p ${JAVA_HOME} && \
+    curl -fsSL "https://api.adoptium.net/v3/binary/latest/8/ga/linux/x64/jdk/hotspot/normal/eclipse" \
+      -o /tmp/temurin8.tar.gz && \
+    tar -xzf /tmp/temurin8.tar.gz -C ${JAVA_HOME} --strip-components=1 && \
+    rm -f /tmp/temurin8.tar.gz && \
+    java -version
+
+# Talend 6.1.1 é instável na renderização SWT sobre GTK3; força o GTK2.
+ENV SWT_GTK3=0
+
+ARG TALEND_ZIP=TOS_DI-20151214_1327-V6.1.1.zip
+ARG TALEND_HOME=/opt/talend-studio
+
+COPY ${TALEND_ZIP} /tmp/talend.zip
+
+RUN mkdir -p /tmp/talend-extract && \
+    unzip -q /tmp/talend.zip -d /tmp/talend-extract && \
+    mv "$(find /tmp/talend-extract -mindepth 1 -maxdepth 1 -type d)" ${TALEND_HOME} && \
+    rm -rf /tmp/talend-extract /tmp/talend.zip && \
+    chmod -R o+rwX ${TALEND_HOME} && \
+    chmod +x ${TALEND_HOME}/TOS_DI-linux-gtk-x86_64
+
+RUN printf '%s\n' \
+        '#!/bin/bash' \
+        'set -e' \
+        "TALEND_HOME=${TALEND_HOME}" \
+        'LAUNCHER="$TALEND_HOME/TOS_DI-linux-gtk-x86_64"' \
+        'if [ ! -x "$LAUNCHER" ]; then' \
+        '    echo "Executável do Talend não encontrado em $LAUNCHER" >&2' \
+        '    exit 1' \
+        'fi' \
+        'cd "$TALEND_HOME"' \
+        'exec "$LAUNCHER" "$@"' \
+        > /usr/local/bin/talend-studio && \
+    chmod +x /usr/local/bin/talend-studio
+
+# .desktop para exportar o app com `distrobox-export --app talend-studio`.
+RUN cp ${TALEND_HOME}/plugins/org.talend.rcp.branding.tos_6.1.1.20151214_1327/icons/appli_32x32.gif \
+        /usr/share/pixmaps/talend-studio.gif && \
+    printf '%s\n' \
+        '[Desktop Entry]' \
+        'Type=Application' \
+        'Name=Talend Studio' \
+        'Comment=Talend Open Studio for Data Integration 6.1.1' \
+        'Exec=talend-studio' \
+        'Icon=/usr/share/pixmaps/talend-studio.gif' \
+        'Terminal=false' \
+        'Categories=Development;IDE;' \
+        'StartupWMClass=TOS_DI-linux-gtk-x86_64' \
+        > /usr/share/applications/talend-studio.desktop
